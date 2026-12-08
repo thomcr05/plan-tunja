@@ -160,7 +160,7 @@ function sanitize(raw){
   each('tests',v=>nums(v,0,2000));
   each('ams',v=>nums(v,0,3));
   each('checks',v=>{if(!isObj(v))return null;const o={};for(const [k,x] of Object.entries(v))if(/^\w+$/.test(k))o[k]=!!x;return o;});
-  each('logs',v=>isObj(v)?{rpe:num(v.rpe,1,10),pain:nums(v.pain,0,2)||{},emergency:!!v.emergency,hr:num(v.hr,30,220),notes:String(v.notes||'').slice(0,1000)}:null);
+  each('logs',v=>isObj(v)?{rpe:num(v.rpe,1,10),pain:nums(v.pain,0,2)||{},emergency:!!v.emergency,hr:num(v.hr,30,220),notes:String(v.notes||'').slice(0,1000),act:/^[ABNPWR]$/.test(v.act)?v.act:null,m:num(v.m,1,20000),min:num(v.min,1,600)}:null);
   if(['auto','light','dark'].includes(raw.theme))out.theme=raw.theme;
   if(dateOK(raw.lastBackup||''))out.lastBackup=raw.lastBackup;
   return out;
@@ -184,6 +184,14 @@ const sorted=o=>Object.keys(o).sort();
 const isWeighDay=d=>{const w=new Date(utc(d)).getUTCDay();return d>=START&&d<=END&&(w===1||w===5||d===END);};
 const lastWeight=()=>{const k=sorted(db.weights).pop();return k?{d:k,v:db.weights[k]}:null;};
 const icon=t=>({A:'⛰️',B:'🌲',N:'🏊',P:'🏋️',W:'🚶',R:'🧘'}[t]);
+const ACTS={P:'Gym / fuerza',N:'Natación',A:'Ruta A',B:'Ruta B',W:'Caminata',R:'Descanso'};
+const actOf=d=>db.logs[d].act||(session(d)||{}).type;
+function totals(now){
+  const ds=Object.keys(db.logs).filter(session), trained=ds.filter(d=>actOf(d)!=='R'||db.logs[d].m);
+  const planned=PLAN.filter(p=>p.type!=='R'&&(p.d<now||(p.d===now&&db.logs[now])));
+  return {n:trained.length, m:ds.reduce((a,d)=>a+(db.logs[d].m||0),0), swims:ds.filter(d=>actOf(d)==='N'||db.logs[d].m).length,
+    planned:planned.length, done:planned.filter(p=>db.logs[p.d]&&trained.includes(p.d)).length};
+}
 
 /* ================= ALERTAS ================= */
 const amsScore=a=>a?(a.h||0)+(a.n||0)+(a.f||0)+(a.d||0):0;
@@ -200,7 +208,7 @@ function alerts(now){
     else{const y=PAIN.filter(p=>p[0]!=='alt'&&L.pain[p[0]]===1);if(y.length)out.push({stop:1,t:'Amarillo en '+y.map(p=>p[1]).join(', ')+': sin trote ni saltos; recorta la subida o nada.'});}
     if(L.pain.alt>=1&&diff(L.d,now)<=1&&L.d>='2026-12-17')out.push({bad:L.pain.alt===2,stop:1,t:'Síntomas por altitud: suspende cuestas 24 h, hidrátate y descansa. Si empeora o no mejora, consulta.'});
   }
-  const high=last.filter(l=>l.rpe&&(l.rpe>=8||(session(l.d)&&l.rpe>=session(l.d).max+2)));
+  const high=last.filter(l=>l.rpe&&(l.rpe>=8||(session(l.d)&&(!l.act||l.act===session(l.d).type)&&l.rpe>=session(l.d).max+2)));
   if(high.length>=2)out.push({stop:1,t:'Esfuerzo muy alto en '+high.length+' de tus últimas sesiones. Baja la intensidad: camina en vez de trotar o cambia por natación suave.'});
   const a=db.ams[now];
   if(a&&a.h>=1&&amsScore(a)>=3)out.push({bad:1,stop:1,t:'Tu chequeo de hoy suma '+amsScore(a)+' puntos con dolor de cabeza (posible mal agudo de montaña). No subas cuestas. Si no mejora en 24 h, consulta.'});
@@ -218,7 +226,7 @@ function bestStreak(){let best=0,run=0,prev=null;for(const d of sorted(db.logs))
 function medals(){
   const w=Object.values(db.weights), min=w.length?Math.min(...w):W0;
   const done=Object.keys(db.logs).map(session).filter(Boolean);
-  const aClean=done.filter(s=>s.type==='A'&&(db.logs[s.d].pain.alt||0)===0);
+  const aClean=done.filter(s=>actOf(s.d)==='A'&&(db.logs[s.d].pain.alt||0)===0);
   const waist=sorted(db.tapes).map(d=>db.tapes[d].cintura).filter(Boolean);
   const t0=db.tests['2026-12-19'], t1=db.tests['2027-01-13'];
   return [
@@ -227,7 +235,8 @@ function medals(){
     ['📉','Primer kilo menos',W0-min>=1],
     ['💪','2 kilos menos',W0-min>=2],
     ['⛰️','Aclimatado a 2.897 m',aClean.length>=3&&aClean.some(s=>s.d>='2026-12-24')],
-    ['🏊','5 nados',done.filter(s=>s.type==='N').length>=5],
+    ['🏊','5 nados',totals(today()).swims>=5],
+    ['🌊','10.000 m nadados',totals(today()).m>=10000],
     ['📏','3 cm menos de cintura',waist.length>1&&waist[0]-Math.min(...waist)>=3],
     ['⏱️','Ruta A más rápida',!!(t0&&t1&&t0.min&&t1.min&&t1.min<t0.min)],
     ['🏅','25 sesiones',done.length>=25],
@@ -254,9 +263,11 @@ function viewHome(){
   h+=`<section class="card"><div class="hero">${ring(pct)}<div><div class="muted small">${lw?'Último peso · '+fmt(lw.d):'Peso inicial'}</div><div class="big">${kg(w,2)} kg</div><div class="small muted">Meta 20 ene: ${kg(GOAL_LO)}–${kg(GOAL_HI)} kg</div></div></div>
   <div class="stats"><div><b>${lost>=0?kg(lost):'+'+kg(-lost)}</b><span>${lost>=0?'kg perdidos':'kg de más'}</span></div><div><b>${kg(Math.max(0,w-GOAL_HI))}</b><span>kg para ${kg(GOAL_HI)}</span></div><div><b>${left}</b><span>días al 20 ene</span></div></div>
   <div class="track" aria-label="Avance hacia 80 kilos"><i style="width:${pctF}%"></i></div><div class="small muted row"><span class="grow">${kg(W0,2)}</span><span>Meta final ${FINAL} kg · ${Math.round(pctF)}%</span></div></section>`;
+  const T=totals(t);
+  h+=`<section class="card"><h2>Tu actividad acumulada</h2><div class="stats" style="margin:0"><div><b>${T.n}</b><span>entrenos</span></div><div><b>${T.m.toLocaleString('es-CO')}</b><span>metros nadados</span></div><div><b>${T.planned?Math.round(T.done/T.planned*100)+'%':'—'}</b><span>del plan cumplido</span></div></div><p class="small muted" style="margin-bottom:0">El anillo de peso avanza solo con lo que marque la báscula.</p></section>`;
   const s=session(t);
   if(s){
-    h+=`<section class="card"><span class="tag">Entrenamiento de hoy</span><h2 style="margin-top:10px">${icon(s.type)} ${s.title}</h2><div class="muted">${s.int}</div><p>${s.det}</p>${db.logs[t]?'<p><b style="color:var(--ok)">✓ Completado</b></p>':''}<button class="primary full" data-act="open" data-d="${t}">${db.logs[t]?'Ver sesión':'Abrir sesión'}</button></section>`;
+    h+=`<section class="card"><span class="tag">Entrenamiento de hoy</span><h2 style="margin-top:10px">${icon(s.type)} ${s.title}</h2><div class="muted">${s.int}</div><p>${s.det}</p>${db.logs[t]?'<p><b style="color:var(--ok)">✓ Completado</b></p>':''}<button class="primary full" data-act="open" data-d="${t}">${db.logs[t]?'Ver sesión':'Abrir sesión'}</button>${db.logs[t]?'':`<button class="full" data-act="log" data-d="${t}" data-other="1">Hice otra actividad</button>`}</section>`;
   }else if(t<START){
     const f=PLAN[0];
     h+=`<section class="card"><span class="tag">Empieza en ${diff(t,START)} día(s)</span><h2 style="margin-top:10px">${icon(f.type)} ${f.title}</h2><div class="muted">${fmt(f.d)} · ${f.int}</div><button class="primary full" data-act="open" data-d="${f.d}">Ver primera sesión</button></section>`;
@@ -277,7 +288,7 @@ function viewPlan(){
   const a=addDays(START,week*7), list=PLAN.filter(p=>weekOf(p.d)===week);
   let h=`<h1>Calendario</h1><div class="row" style="margin-bottom:12px"><button data-act="week" data-n="-1" aria-label="Semana anterior" ${week===0?'disabled':''}>‹</button><div class="grow" style="text-align:center"><b>Semana ${week+1} de ${n}</b><div class="small muted">${fmt(a,{day:'numeric',month:'short'})} – ${fmt(list[list.length-1].d,{day:'numeric',month:'short'})}</div></div><button data-act="week" data-n="1" aria-label="Semana siguiente" ${week===n-1?'disabled':''}>›</button></div>`;
   for(const s of list){
-    h+=`<button class="day${s.d===t?' today':''}" data-act="open" data-d="${s.d}"><span class="n">${fmt(s.d,{weekday:'short'})}<b>${+s.d.slice(8)}</b></span><span style="flex:1">${icon(s.type)} ${s.title}<br><span class="small muted">${s.int}</span></span><span style="color:var(--ok)">${db.logs[s.d]?'✓':''}</span></button>`;
+    h+=`<button class="day${s.d===t?' today':''}" data-act="open" data-d="${s.d}"><span class="n">${fmt(s.d,{weekday:'short'})}<b>${+s.d.slice(8)}</b></span><span style="flex:1">${icon(s.type)} ${s.title}<br><span class="small muted">${db.logs[s.d]&&actOf(s.d)!==s.type?'Hiciste: '+ACTS[actOf(s.d)]:s.int}</span></span><span style="color:var(--ok)">${db.logs[s.d]?'✓':''}</span></button>`;
   }
   return h;
 }
@@ -319,22 +330,25 @@ function viewSession(){
   const kcal=s.peak?[2450,280]:rest?[2000,170]:[2300,240];
   h+=`<section class="card"><h2>🥤 Comida e hidratación</h2><p><b>${kcal[0].toLocaleString('es-CO')} kcal</b> · proteína 175 g · carbohidratos ${kcal[1]} g · grasas 70 g</p>${rest?'<p>Líquidos: 3–3,5 L en el día.</p>':'<ul><li>400–600 ml 2–3 h antes</li><li>400–700 ml por hora, a sorbos</li><li>Después: 40–45 g de proteína + una porción de carbohidrato</li></ul>'}${s.holiday?'<p><b>Festivo:</b> mantén, no compenses. Proteína primero; máximo 2 tragos.</p>':''}</section>`;
   if(log){
-    h+=`<section class="card"><h2 style="color:var(--ok)">✓ Completado</h2><p>${log.rpe?'RPE '+log.rpe+' · ':''}${PAIN.filter(p=>log.pain[p[0]]).map(p=>(log.pain[p[0]]===2?'🔴 ':'🟡 ')+p[1]).join(', ')||'🟢 Sin molestias'}${log.hr?' · pulso '+log.hr:''}</p>${log.notes?'<p class="muted">'+esc(log.notes)+'</p>':''}<div class="row"><button class="grow" data-act="log" data-d="${d}">Editar registro</button><button class="grow" data-act="unlog" data-d="${d}">Desmarcar</button></div></section>`;
-  }else h+=`<button class="primary full" data-act="log" data-d="${d}" ${d>t?'disabled':''}>${d>t?'Se podrá completar el '+fmt(d):rest?'Marcar día cumplido':'Marcar como completado'}</button>`;
+    h+=`<section class="card"><h2 style="color:var(--ok)">✓ Completado</h2><p><b>${icon(actOf(d))} ${ACTS[actOf(d)]}</b>${log.m?' · '+log.m.toLocaleString('es-CO')+' m':''}${log.min?' · '+log.min+' min':''}${log.m&&log.min&&actOf(d)==='N'?' · '+clock(Math.round(log.min*60/log.m*100))+' /100 m':''}</p><p>${log.rpe?'RPE '+log.rpe+' · ':''}${PAIN.filter(p=>log.pain[p[0]]).map(p=>(log.pain[p[0]]===2?'🔴 ':'🟡 ')+p[1]).join(', ')||'🟢 Sin molestias'}${log.hr?' · pulso '+log.hr:''}</p>${log.notes?'<p class="muted">'+esc(log.notes)+'</p>':''}<div class="row"><button class="grow" data-act="log" data-d="${d}">Editar registro</button><button class="grow" data-act="unlog" data-d="${d}">Desmarcar</button></div></section>`;
+  }else h+=`<button class="primary full" data-act="log" data-d="${d}" ${d>t?'disabled':''}>${d>t?'Se podrá completar el '+fmt(d):rest?'Marcar día cumplido':'Marcar como completado'}</button>${d>t?'':`<button class="full" data-act="log" data-d="${d}" data-other="1">Hice otra actividad</button>`}`;
   return h;
 }
 
 /* ---- Registro post-entreno ---- */
 let draft=null;
-function openLog(d){
-  const l=db.logs[d];
-  draft={d,rpe:l?l.rpe:null,pain:Object.assign({},l?l.pain:{}),emergency:l?l.emergency:false,hr:l&&l.hr?String(l.hr):'',notes:l?l.notes:''};
+function openLog(d,other){
+  const l=db.logs[d], planned=session(d).type;
+  draft={d,rpe:l?l.rpe:null,pain:Object.assign({},l?l.pain:{}),emergency:l?l.emergency:false,hr:l&&l.hr?String(l.hr):'',notes:l?l.notes:'',act:l?actOf(d):other?(planned==='N'?'P':'N'):planned,m:l&&l.m?String(l.m):'',min:l&&l.min?String(l.min):''};
   drawLog();$('#sheet').style.display='flex';$('#sheetbody').scrollTop=0;
 }
 function drawLog(){
-  const rest=session(draft.d).type==='R';
+  const planned=session(draft.d).type, rest=draft.act==='R', swim=draft.act==='N';
   const full=PAIN.every(p=>draft.pain[p[0]]!==undefined), ok=full&&(rest||draft.rpe);
   $('#sheetbody').innerHTML=`<div class="row"><h2 class="grow">Registro · ${fmt(draft.d)}</h2><button class="mini" data-act="close">Cancelar</button></div>
+  <h3>¿Qué hiciste?</h3><div class="seg">${Object.entries(ACTS).map(a=>`<button class="${draft.act===a[0]?'sel':''}" data-act="kind" data-k="${a[0]}">${icon(a[0])} ${a[1]}</button>`).join('')}</div>
+  ${planned==='P'&&draft.act!=='P'?'<p class="small muted">Cambiar de vez en cuando está bien. Intenta hacer al menos 2 sesiones de fuerza por semana para cuidar el músculo.</p>':''}
+  <div class="grid2"><div><label for="f_m">${swim?'Metros nadados':'¿Además nadaste? Metros'}</label><input id="f_m" inputmode="numeric" value="${esc(draft.m)}" placeholder="${swim?'1500':'opcional'}"></div><div><label for="f_min">Minutos en total</label><input id="f_min" inputmode="numeric" value="${esc(draft.min)}" placeholder="opcional"></div></div>
   <h3>Esfuerzo percibido (RPE)${rest?' · opcional':''}</h3><div class="rpe">${RPE.slice(1).map((x,i)=>`<button class="${draft.rpe===i+1?'sel':''}" data-act="rpe" data-n="${i+1}" aria-label="RPE ${i+1}: ${x}">${i+1}</button>`).join('')}</div>
   <p class="small">${draft.rpe?'<b>'+draft.rpe+':</b> '+RPE[draft.rpe]:'2–3 suave · 4–6 moderado · 7–8 duro · 9–10 máximo'}</p>
   <h3>Semáforo de dolor (0–10)</h3><p class="small muted">🟢 0–2 · 🟡 3–4 · 🔴 5 o más, cojera o en aumento</p><button class="mini" data-act="allgreen">Todo en verde</button>
@@ -392,7 +406,7 @@ function viewMore(){
   <details><summary>Banderas rojas</summary><div class="alert bad">Llama al <a href="tel:123">123</a> ante dolor en el pecho, desmayo, palpitaciones anormales, ahogo en reposo, tos con espuma, confusión, descoordinación u orina color cola con dolor muscular intenso.</div><ul><li><b>Aquiles:</b> rigidez matutina → sin trote ni Ruta B; talones isométricos 5 × 30–45 s.</li><li><b>Fascia plantar:</b> dolor al primer paso → menos cuesta, buen calzado.</li><li><b>Rodilla:</b> bajada más lenta, bastones.</li><li><b>Cuádriceps:</b> agujetas &gt;4/10 a las 48 h → cambia la cuesta por natación.</li><li><b>Tibia o pie:</b> dolor en un punto → sin impacto y consulta.</li><li><b>Fiebre:</b> no entrenes hasta 24 h sin ella.</li></ul></details>
   <details><summary>Antes de subir cuestas</summary><p>Consulta primero si has tenido dolor en el pecho, desmayos, palpitaciones o ahogo desproporcionado, o si tienes hipertensión, diabetes, enfermedad cardíaca o renal, apnea del sueño o muerte súbita familiar antes de los 50 años.</p></details>
   <details><summary>Ejemplo de comida y ajustes</summary><ul><li>Desayuno: 3 huevos, arepa de 80 g, fruta, tinto sin azúcar.</li><li>Almuerzo: 180 g de pollo, 160 g de arroz, 150 g de papa, ensalada con aceite.</li><li>Media tarde: 250 g de yogur griego, 40 g de avena, banano.</li><li>Cena: 180 g de trucha, 150 g de lentejas, verduras.</li></ul><p>Compara promedios semanales desde la 2.ª semana: si bajas 0,4–0,8 kg, no cambies. Menos de 0,3 kg dos semanas: −150 kcal. Más de 1 kg, o mal sueño y rendimiento: +200 kcal.</p></details></section>
-  <section class="card"><button class="full" data-act="wipe" style="color:var(--bad);margin:0">Borrar todos mis datos</button></section>`;
+  <section class="card"><p class="small muted">Versión 2</p><button class="full" data-act="wipe" style="color:var(--bad);margin:0">Borrar todos mis datos</button></section>`;
 }
 
 function applyTheme(){
@@ -449,14 +463,19 @@ const ACT={
   week:e=>{week+=+e.dataset.n;render();},
   timer:e=>startTimer(+e.dataset.s), tadd:()=>{const running=tEnd>Date.now();startTimer((running?Math.ceil((tEnd-Date.now())/1000):0)+15);},
   tstop:()=>{clearInterval(tInt);tEnd=0;lock?.release();$('#timer').style.display='none';},
-  log:e=>openLog(e.dataset.d), close:()=>{$('#sheet').style.display='none';},
+  log:e=>openLog(e.dataset.d,e.dataset.other), kind:e=>{draft.act=e.dataset.k;redrawLog();}, close:()=>{$('#sheet').style.display='none';},
   unlog:e=>{if(confirm('¿Borrar el registro de este día?')){delete db.logs[e.dataset.d];save();rerender();}},
   rpe:e=>{draft.rpe=+e.dataset.n;redrawLog();},
   pain:e=>{draft.pain[e.dataset.k]=+e.dataset.n;redrawLog();},
   allgreen:()=>{PAIN.forEach(p=>draft.pain[p[0]]=0);redrawLog();},
   savelog:()=>{
     const hr=parseNum(draft.hr);
-    db.logs[draft.d]={rpe:draft.rpe,pain:draft.pain,emergency:draft.emergency,hr:hr>=30&&hr<=220?hr:null,notes:draft.notes.trim()};
+    const whole=x=>{const t=String(x).trim().replace(/[.\s](?=\d{3}$)/,'');return t?parseNum(t):null;};
+    const m=whole(draft.m), min=whole(draft.min);
+    if(draft.act==='N'&&!m)return alert('Escribe los metros nadados.');
+    if(m!==null&&(m<25||m>20000))return alert('Revisa los metros (entre 25 y 20.000).');
+    if(min!==null&&(min<1||min>600))return alert('Revisa los minutos.');
+    db.logs[draft.d]={rpe:draft.rpe,pain:draft.pain,emergency:draft.emergency,hr:hr>=30&&hr<=220?hr:null,notes:draft.notes.trim(),act:draft.act,m,min};
     save();$('#sheet').style.display='none';
     const al=alerts(today());go(al.length?'hoy':'sesion',draft.d);
   },
@@ -484,6 +503,8 @@ document.addEventListener('click',ev=>{const e=ev.target.closest('[data-act]');i
 document.addEventListener('input',ev=>{
   const e=ev.target;
   if(e.id==='f_hr')draft.hr=e.value;
+  else if(e.id==='f_m')draft.m=e.value;
+  else if(e.id==='f_min')draft.min=e.value;
   else if(e.id==='f_notes')draft.notes=e.value;
   else if(e.dataset.test){const d=e.dataset.d,v=parseNum(e.value);db.tests[d]=db.tests[d]||{};if(v===null)delete db.tests[d][e.dataset.test];else db.tests[d][e.dataset.test]=v;save();}
 });
