@@ -111,10 +111,16 @@ const SESS={
   {t:'Bloque 3',rest:30,ex:[['Elevaciones Y-T-W boca abajo','8 de cada letra','CFt3WjCBbpc',3,0],['Plancha lateral','25 s por lado','_pC85gFwcmU',2,25]]}]},
  CM:{min:'28–32',circuit:[['Sentadilla con peso corporal','Ritmo continuo','yluv--sqkNo'],['Mountain climbers','Rodillas lentas si los hombros molestan','tlB-SRobTBE'],['Burpee sin salto ni flexión','Camina las manos al suelo y vuelve de pie','Ws9tVmAPqmg'],['Zancada lateral','Alterna lados','Ix7dmC6PHWU'],['Plancha con toque de hombro','Caderas quietas','N-Jld43R5bw']]}
 };
+const XT={run:['Trote','🏃',8.5],swim:['Natación','🏊',6],walk:['Caminata','🚶',3.5],bike:['Bicicleta','🚴',6.8],other:['Otra','✨',4.5]};
+const xKcal=x=>x.kcal||Math.round(XT[x.t][2]*(lastWeightV())*x.min/60);
+const lastWeightV=()=>{const k=Object.keys(db.weights).sort().pop();return k?db.weights[k]:W0;};
+const xMin=()=>db.extra.reduce((a,x)=>a+x.min,0);
+const xPace=x=>{if(x.t==='swim'&&x.m)return kg(x.min/(x.m/100),1)+' min/100 m';if((x.t==='run'||x.t==='walk')&&x.km)return kg(x.min/x.km,1)+' min/km';if(x.t==='bike'&&x.km)return kg(x.km/(x.min/60),1)+' km/h';return '';};
+const xLine=x=>`${XT[x.t][1]} ${XT[x.t][0]} · ${x.min} min${x.km?' · '+kg(x.km,2)+' km':''}${x.m?' · '+x.m+' m':''}${xPace(x)?' · '+xPace(x):''}${x.hr?' · FC '+x.hr:''} · ${x.kcal?x.kcal+' kcal':'≈'+xKcal(x)+' kcal (estimado)'}`;
 const wkOf=d=>d<'2027-01-03'?0:d<'2027-01-10'?1:2;
 const rounds=d=>d>='2027-01-06'?5:4;
 const seriesOf=(b,e,d)=>e[3]+(b.legs&&wkOf(d)>0?1:0);
-const blank=()=>({v:3,theme:'auto',logs:{},checks:{},weights:{},tapes:{},tests:{},habits:{},lastBackup:null});
+const blank=()=>({v:3,theme:'auto',logs:{},checks:{},weights:{},tapes:{},tests:{},habits:{},extra:[],lastBackup:null});
 const isObj=o=>o&&typeof o==='object'&&!Array.isArray(o);
 function sanitize(raw){
   const out=blank(); if(!isObj(raw))return out;
@@ -123,6 +129,9 @@ function sanitize(raw){
   if(typeof raw.lastBackup==='string'&&dateOK(raw.lastBackup))out.lastBackup=raw.lastBackup;
   const each=(n,fn)=>{if(isObj(raw[n]))for(const [k,v] of Object.entries(raw[n]))if(dateOK(k)){const r=fn(v);if(r)out[n][k]=r;}};
   const nums=(v,spec)=>{if(!isObj(v))return null;const o={};for(const [k,[a,b]] of Object.entries(spec))if(num(v[k],a,b))o[k]=v[k];return Object.keys(o).length?o:null;};
+  if(Array.isArray(raw.extra))for(const x of raw.extra.slice(0,400)){if(!isObj(x)||typeof x.d!=='string'||!dateOK(x.d)||!XT[x.t]||!num(x.min,1,1440))continue;
+    const o={id:/^\w{1,20}$/.test(String(x.id))?String(x.id):String(Math.random()).slice(2,10),d:x.d,t:x.t,min:x.min};
+    if(num(x.km,0,500))o.km=x.km; if(num(x.m,0,50000))o.m=x.m; if(num(x.hr,30,230))o.hr=x.hr; if(num(x.kcal,0,10000))o.kcal=x.kcal; if(typeof x.note==='string')o.note=x.note.slice(0,200); out.extra.push(o);}
   each('weights',v=>num(v,30,250)?v:null);
   each('tapes',v=>nums(v,Object.fromEntries(TAPES.map(t=>[t[0],[10,250]]))));
   each('tests',v=>nums(v,{push:[0,500],squat:[0,300],plank:[0,3600]}));
@@ -163,6 +172,9 @@ function alerts(now){
     if(L.lb===2)out.push({bad:1,t:'Dolor lumbar: haz hollow hold con rodillas dobladas y omite superman hasta que ceda.'});
     if(L.rpe>=10)out.push({t:'Tu última sesión fue de esfuerzo máximo: la siguiente, una serie menos por bloque.'});
   }
+  const runs=db.extra.filter(x=>x.t==='run'&&x.d<=now&&x.d>=addDays(now,-6)).map(x=>x.d).sort();
+  if(runs.length>3)out.push({t:'Llevas más de 3 trotes en 7 días: con tu peso y sin impacto reciente, sube de a poco. Cambia uno por caminata o natación.'});
+  else if(runs.some((d,i)=>i&&diff(runs[i-1],d)===1))out.push({t:'Trotaste dos días seguidos: deja un día de por medio mientras tus piernas y tendones se adaptan.'});
   const miss=PLAN.filter(p=>isTrain(p)&&p.d<now&&p.d>=addDays(now,-3)&&!db.logs[p.d]).length;
   if(miss>=2)out.push({t:'Llevas 2 sesiones sin registrar: retoma con la sesión de hoy, sin recuperar lo perdido.'});
   return out;
@@ -177,7 +189,7 @@ function medals(){
   const t0=db.tests[START]||{}, t1=db.tests[END]||{};
   const wk1=PLAN.filter(p=>isTrain(p)&&wkOf(p.d)===0).every(p=>db.logs[p.d]);
   const sh=sorted(db.logs).filter(d=>session(d)&&session(d).k[0]==='T').slice(-5);
-  return [['🚀','Primera sesión',L>=1],['📅','Semana 1 completa',wk1],['🔟','10 sesiones',L>=10],['🏁','16 sesiones',L>=16],['⚖️','−1 kg',W0-min>=1],['📏','Cintura −2 cm',waist.length>1&&waist[0]-Math.min(...waist)>=2],['💪','Más flexiones',!!(t0.push&&t1.push&&t1.push>t0.push)],['🛡️','5 de torso sin dolor',sh.length>=5&&sh.every(d=>db.logs[d].sh===0)],['🔥','Racha de 5',streak(today())>=5||streakBest()>=5]];
+  return [['🚀','Primera sesión',L>=1],['📅','Semana 1 completa',wk1],['🔟','10 sesiones',L>=10],['🏁','16 sesiones',L>=16],['⚖️','−1 kg',W0-min>=1],['📏','Cintura −2 cm',waist.length>1&&waist[0]-Math.min(...waist)>=2],['💪','Más flexiones',!!(t0.push&&t1.push&&t1.push>t0.push)],['🛡️','5 de torso sin dolor',sh.length>=5&&sh.every(d=>db.logs[d].sh===0)],['🔥','Racha de 5',streak(today())>=5||streakBest()>=5],['🏃','Primera actividad extra',db.extra.length>=1],['🌍','10 km extra en total',db.extra.reduce((a,x)=>a+(x.km||0)+(x.m||0)/1000,0)>=10],['⏱️','300 min en total',Object.values(db.logs).reduce((a,l)=>a+(l.min||0),0)+xMin()>=300]];
 }
 function streakBest(){let b=0,r=0;for(const p of PLAN.filter(isTrain)){if(db.logs[p.d]){r++;b=Math.max(b,r);}else r=0;}return b;}
 
@@ -196,7 +208,7 @@ function habitsCard(d){
 function viewHome(){
   const t=today(), lw=lastWeight(), w=lw?lw.v:W0, lost=W0-w, pct=Math.max(0,Math.min(100,lost/(W0-GOAL)*100));
   const total=PLAN.filter(isTrain).length, L=sessLogged().length;
-  const mins=Object.values(db.logs).reduce((a,l)=>a+(l.min||0),0);
+  const mins=Object.values(db.logs).reduce((a,l)=>a+(l.min||0),0)+xMin();
   const s=session(t); let h=`<h1>Plan Casa</h1>`;
   h+=alertHTML(t>=START?alerts(t):[]);
   h+=`<section class="card"><div class="hero">${ring(Math.min(100,L/total*100),'sesiones')}<div><div class="big">${L} de ${total}</div><div class="muted">sesiones registradas</div><div class="small muted" style="margin-top:6px">${t<START?'Empieza en '+diff(t,START)+' días':t>END?'Plan terminado':'Quedan '+(diff(t,END)+1)+' días'}</div></div></div>
@@ -206,6 +218,8 @@ function viewHome(){
     h+=`<section class="card"><span class="tag">Hoy · ${fmt(t)}</span><h2 style="margin-top:8px">${ty[1]} ${ty[0]}</h2>${s.k==='R'?'<p class="muted">Descanso. Camina 20–30 minutos si quieres y cumple agua y proteína.</p>':`<p class="muted">${SESS[s.k].min} min · ${WEEKS[wkOf(t)][0]}</p>`}${NOTES[t]?`<p class="small">${esc(NOTES[t])}</p>`:''}${lg?'<p><b>✅ Registrada</b></p>':''}<button class="primary full" data-act="open" data-d="${t}">${lg?'Ver sesión':s.k==='R'?'Ver día':'Empezar sesión'}</button></section>`;}
   else if(t<START){const f=PLAN[0];h+=`<section class="card"><h2>Primera sesión: ${fmt(f.d,{weekday:'long',day:'numeric',month:'long'})}</h2><p class="muted">${TYPES[f.k][0]}. Antes de empezar, mide tu peso en ayunas y haz las pruebas iniciales en Progreso.</p><button class="full" data-act="open" data-d="${f.d}">Ver sesión</button></section>`;}
   if(t>=START&&t<=END)h+=habitsCard(t);
+  const wkx=db.extra.filter(x=>x.d>=addDays(t,-6)&&x.d<=t);
+  h+=`<section class="card"><h2>Actividad extra</h2><p class="muted">Trote, natación u otra cosa fuera del plan. Suma a tus minutos y a tu progreso.</p>${wkx.length?`<p><b>Últimos 7 días:</b> ${wkx.length} actividades · ${wkx.reduce((a,x)=>a+x.min,0)} min${wkx.some(x=>x.km)?' · '+kg(wkx.reduce((a,x)=>a+(x.km||0),0),1)+' km':''}</p>`:''}<button class="primary full" data-act="xopen">＋ Registrar actividad extra</button></section>`;
   h+=`<section class="card"><h2>Logros</h2><div class="medals">${medals().map(m=>`<div class="medal ${m[2]?'on':''}"><span>${m[0]}</span>${m[1]}</div>`).join('')}</div></section>`;
   return h;
 }
@@ -260,6 +274,20 @@ function drawLog(){
   ${ok?'':'<p class="small muted">Falta elegir esfuerzo y las tres molestias.</p>'}
   <button class="primary full" data-act="savelog" ${ok?'':'disabled'}>Guardar</button><button class="full" data-act="close">Cancelar</button>`;
 }
+let dx=null;
+function openExtra(){dx={d:today(),t:'run',min:'',dist:'',hr:'',kcal:'',note:''};$('#sheet').style.display='flex';drawExtra();}
+function readX(){if(!$('#xmin'))return;dx.d=$('#xd').value||dx.d;dx.min=$('#xmin').value;dx.dist=$('#xdist').value;dx.hr=$('#xhr').value;dx.kcal=$('#xkcal').value;dx.note=$('#xnote').value;}
+function drawExtra(){
+  const sw=dx.t==='swim';
+  $('#sheetbody').innerHTML=`<h2>Actividad extra</h2><p class="small muted">Copia los datos básicos que muestra Strava (o tu reloj) al terminar. Strava no se puede conectar a una app sin servidor, así que se ingresan a mano; son 20 segundos.</p>
+  <label for="xd">Fecha</label><input id="xd" type="date" value="${dx.d}">
+  <label>Tipo</label><div class="seg">${Object.entries(XT).map(([k,v])=>`<button class="${dx.t===k?'sel':''}" data-act="xtype" data-k="${k}">${v[1]} ${v[0]}</button>`).join('')}</div>
+  <div class="grid2"><div><label for="xmin">Tiempo (min)</label><input id="xmin" inputmode="decimal" value="${esc(dx.min)}" placeholder="Ej. 28"></div><div><label for="xdist">${sw?'Distancia (m)':'Distancia (km)'}</label><input id="xdist" inputmode="decimal" value="${esc(dx.dist)}" placeholder="${sw?'Ej. 1000':'Ej. 4,2'}"></div>
+  <div><label for="xhr">FC media (opcional)</label><input id="xhr" inputmode="numeric" value="${esc(dx.hr)}"></div><div><label for="xkcal">Calorías (opcional)</label><input id="xkcal" inputmode="numeric" value="${esc(dx.kcal)}"></div></div>
+  <label for="xnote">Nota (opcional)</label><input id="xnote" maxlength="200" value="${esc(dx.note)}">
+  ${dx.t==='run'?'<p class="small muted">Trote: empieza con 15–20 min suaves (que puedas hablar), máximo 2–3 por semana y no dos días seguidos.</p>':''}
+  <button class="primary full" data-act="xsave">Guardar</button><button class="full" data-act="close">Cancelar</button>`;
+}
 function redrawLog(){const y=$('#sheetbody').scrollTop;draft.min=parseNum($('#lmin')?.value)??draft.min;draft.note=$('#lnote')?.value??draft.note;if($('#lm'))draft.m=parseNum($('#lm').value)||0;drawLog();$('#sheetbody').scrollTop=y;}
 function chart(points){
   if(points.length<2)return '<p class="muted small">El gráfico aparece desde el segundo peso.</p>';
@@ -285,6 +313,7 @@ function viewProgress(){
   const nextT=TAPE_DAYS.find(d=>d>=t&&!db.tapes[d]), pv=db.tapes[t]||{};
   h+=`<section class="card"><h2>Medidas (cm)</h2>${nextT?`<p class="small muted">Próxima medición: ${fmt(nextT)}.</p>`:''}<div class="grid2">${TAPES.map(f=>`<div><label for="t_${f[0]}">${f[1]}</label><input id="t_${f[0]}" inputmode="decimal" value="${pv[f[0]]??''}"></div>`).join('')}</div><button class="primary full" data-act="addt">Guardar medidas de hoy</button>
   ${sorted(db.tapes).length?`<details><summary>Historial</summary>${sorted(db.tapes).reverse().map(d=>`<p><b>${fmt(d)}</b>: ${TAPES.filter(f=>db.tapes[d][f[0]]).map(f=>f[1].split(' ')[0]+' '+kg(db.tapes[d][f[0]])).join(' · ')} <button class="mini" data-act="delt" data-d="${d}">Borrar</button></p>`).join('')}</details>`:''}</section>`;
+  h+=`<section class="card"><h2>Actividades extra</h2>${db.extra.length?`<p>${db.extra.length} actividades · ${xMin()} min${db.extra.some(x=>x.km)?' · '+kg(db.extra.reduce((a,x)=>a+(x.km||0),0),1)+' km':''}${db.extra.some(x=>x.m)?' · '+db.extra.reduce((a,x)=>a+(x.m||0),0)+' m nadados':''}</p><table>${db.extra.slice().sort((a,b)=>b.d.localeCompare(a.d)||b.id.localeCompare(a.id)).map(x=>`<tr><td>${fmt(x.d)}</td><td>${esc(xLine(x))}${x.note?'<br><span class="small muted">'+esc(x.note)+'</span>':''}</td><td><button class="mini" data-act="xdel" data-id="${x.id}">Borrar</button></td></tr>`).join('')}</table><p class="small muted">Las kcal con ≈ son una estimación por tipo de actividad y tu peso. No las "comas de vuelta" completas.</p>`:'<p class="muted">Aún no registras actividades extra.</p>'}<button class="primary full" data-act="xopen">＋ Registrar actividad extra</button></section>`;
   const hd=sorted(db.habits).filter(d=>d>=START&&d<=END), ok=hd.filter(d=>(hab(d).p||0)>=PROT*.9&&(hab(d).w||0)>=WATER*.9).length;
   h+=`<section class="card"><h2>Hábitos</h2><p>${hd.length?`Cumpliste agua y proteína (≥90 % de la meta) en <b>${ok}</b> de ${hd.length} días con registro.`:'Aún no registras hábitos. Hazlo en la pestaña Hoy.'}</p>${hd.length?`<details><summary>Detalle por día</summary><table>${hd.slice().reverse().map(d=>`<tr><td>${fmt(d)}</td><td>${kg((hab(d).w||0)/1000,2)} L</td><td>${hab(d).p||0} g</td><td>${hab(d).st?hab(d).st+' pasos':''}</td></tr>`).join('')}</table></details>`:''}</section>`;
   return h;
@@ -297,7 +326,7 @@ function viewMore(){
   <details><summary>Reglas para los hombros</summary><ol><li>Calienta siempre con deslizamientos en pared y rotación externa.</li><li>Codos a ~45° del tronco en flexiones; baja hasta rozar un puño.</li><li>Pica con manos en la silla y rango corto; con la cabeza hacia abajo solo en la semana 3 y sin molestia.</li><li>Sin fondos de tríceps en silla.</li><li>Cada sesión de torso incluye jalones de escápula (Y-T-W, superman, flexión escapular).</li><li>Molestia leve (&lt;3/10 que pasa al terminar): sigue con rango corto. Dolor agudo, hormigueo o más de 24 h: cambia a versión en pared o de rodillas y avisa a tu fisioterapeuta.</li></ol></details>
   <details><summary>Banderas rojas</summary><div class="alert bad">Dolor en el pecho, mareo fuerte, falta de aire que no mejora al parar o dolor articular agudo: detén la sesión y consulta a un médico (urgencias: <a href="tel:123">123</a>). Este plan no reemplaza una valoración médica.</div></details>
   <details><summary>Progresión</summary><p>Si completas todas las series con 3 o más repeticiones de reserva, pasas a la variante siguiente. Si llegas al fallo en la primera serie, baja una. Una sesión mala se repite igual; no se castiga con más volumen.</p></details></section>
-  <section class="card"><p class="small muted">Versión 3 · plan del 28 dic al 15 ene · los videos necesitan internet</p><button class="full" data-act="wipe" style="color:var(--bad);margin:0">Borrar todos mis datos</button></section>`;
+  <section class="card"><p class="small muted">Versión 3.1 · plan del 28 dic al 15 ene · los videos necesitan internet</p><button class="full" data-act="wipe" style="color:var(--bad);margin:0">Borrar todos mis datos</button></section>`;
 }
 function applyTheme(){const dark=db.theme==='dark'||(db.theme==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.dataset.theme=dark?'dark':'light';document.querySelector('meta[name=theme-color]').content=dark?'#0e1411':'#f3f5f2';}
 function render(){$('#app').innerHTML=({hoy:viewHome,plan:viewPlan,sesion:viewSession,progreso:viewProgress,mas:viewMore}[view])();document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===(view==='sesion'?'plan':view)));}
@@ -353,6 +382,18 @@ const ACT={
   kind:e=>{draft.act=e.dataset.k;redrawLog();},
   rpe:e=>{draft.rpe=+e.dataset.n;redrawLog();},
   pain:e=>{draft[e.dataset.k]=+e.dataset.n;redrawLog();},
+  xopen:()=>openExtra(),
+  xtype:e=>{readX();dx.t=e.dataset.k;drawExtra();},
+  xsave:()=>{readX();const min=parseNum(dx.min);if(min==null||min<1||min>1440)return alert('Pon el tiempo en minutos (1 a 1440).');
+    const o={id:String(Date.now()),d:dx.d,t:dx.t,min:Math.round(min*10)/10};
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(o.d))return alert('Revisa la fecha.');
+    const dist=dx.dist.trim()?parseNum(dx.dist):null;if(dx.dist.trim()&&(dist==null||dist<0||dist>(dx.t==='swim'?50000:500)))return alert('Revisa la distancia.');
+    if(dist){if(dx.t==='swim')o.m=Math.round(dist);else o.km=dist;}
+    const hr=dx.hr.trim()?parseNum(dx.hr):null;if(hr&&hr>=30&&hr<=230)o.hr=Math.round(hr);
+    const kc=dx.kcal.trim()?parseNum(dx.kcal):null;if(kc&&kc>0&&kc<=10000)o.kcal=Math.round(kc);
+    if(dx.note.trim())o.note=dx.note.trim().slice(0,200);
+    db.extra.push(o);save();$('#sheet').style.display='none';rerender();},
+  xdel:e=>{if(confirm('¿Borrar esta actividad?')){db.extra=db.extra.filter(x=>x.id!==e.dataset.id);save();rerender();}},
   close:()=>{$('#sheet').style.display='none';},
   savelog:()=>{
     const min=parseNum($('#lmin').value);if(min==null||min<1||min>600)return alert('Pon los minutos (1 a 600).');
