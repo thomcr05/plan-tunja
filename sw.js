@@ -1,12 +1,12 @@
 // Guarda la app en el teléfono para abrirla sin señal. Sube VERSION si cambias archivos.
-const VERSION = 'plan-tunja-v2';
+const VERSION = 'plan-casa-v3';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k.startsWith('plan-tunja-') && k !== VERSION).map(k => caches.delete(k))))
+    .then(keys => Promise.all(keys.filter(k => k.startsWith('plan-casa-') && k !== VERSION).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 // Responde desde la copia local y la actualiza en segundo plano cuando hay señal.
